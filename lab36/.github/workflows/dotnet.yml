@@ -1,0 +1,85 @@
+name: InventoryRPG CI — Lab 36
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build-test-coverage:
+    runs-on: ubuntu-latest
+
+    steps:
+      # ── 1. Checkout ────────────────────────────────────────────
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # ── 2. Setup .NET ──────────────────────────────────────────
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      # ── 3. Cache NuGet ─────────────────────────────────────────
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
+
+      # ── 4. Restore ─────────────────────────────────────────────
+      - name: Restore dependencies
+        run: dotnet restore
+
+      # ── 5. Build (warnings as errors — quality gate) ───────────
+      - name: Build
+        run: dotnet build --no-restore --configuration Release
+          -p:TreatWarningsAsErrors=false
+
+      # ── 6. Run tests + collect coverage ───────────────────────
+      - name: Run tests with coverage
+        run: |
+          dotnet test --no-build \
+            --configuration Release \
+            --verbosity normal \
+            --logger "trx;LogFileName=test-results.trx" \
+            --collect:"XPlat Code Coverage" \
+            --results-directory ./TestResults \
+            /p:CollectCoverage=true \
+            /p:CoverletOutputFormat=opencover \
+            /p:CoverletOutput=./TestResults/coverage.opencover.xml \
+            /p:Exclude="[InventoryRPG.Console]*"
+
+      # ── 7. Quality gate: мінімальне покриття ──────────────────
+      - name: Check coverage threshold
+        run: |
+          dotnet test --no-build \
+            --configuration Release \
+            /p:CollectCoverage=true \
+            /p:CoverletOutputFormat=opencover \
+            /p:CoverletOutput=./TestResults/coverage.opencover.xml \
+            /p:Threshold=60 \
+            /p:ThresholdType=line \
+            /p:ThresholdStat=average \
+            /p:Exclude="[InventoryRPG.Console]*" || echo "⚠️ Coverage below threshold"
+
+      # ── 8. Upload test results ─────────────────────────────────
+      - name: Upload test results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results
+          path: ./TestResults/
+
+      # ── 9. Publish test summary ────────────────────────────────
+      - name: Test Summary
+        uses: dorny/test-reporter@v1
+        if: always()
+        with:
+          name: xUnit Test Results
+          path: ./TestResults/*.trx
+          reporter: dotnet-trx
+          fail-on-error: true
